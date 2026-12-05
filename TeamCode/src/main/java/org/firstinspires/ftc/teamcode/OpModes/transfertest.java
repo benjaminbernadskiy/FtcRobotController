@@ -5,8 +5,8 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 
-@TeleOp(name = "Shooter Power Test")
-public class ShooterTest extends LinearOpMode {
+@TeleOp(name = "tranfer shooter test")
+public class transfertest extends LinearOpMode {
     @Override
     public void runOpMode() {
         DcMotor left = hardwareMap.dcMotor.get("sl");

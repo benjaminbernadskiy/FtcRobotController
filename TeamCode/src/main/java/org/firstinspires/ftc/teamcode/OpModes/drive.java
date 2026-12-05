@@ -14,10 +14,8 @@ public class drive extends LinearOpMode {
         DcMotor frontRight = hardwareMap.dcMotor.get("fr");
         DcMotor backRight = hardwareMap.dcMotor.get("br");
 
-        frontLeft.setDirection(DcMotorSimple.Direction.REVERSE);
         backLeft.setDirection(DcMotorSimple.Direction.REVERSE);
-        frontRight.setDirection(DcMotorSimple.Direction.FORWARD);
-        backRight.setDirection(DcMotorSimple.Direction.REVERSE);
+        frontRight.setDirection(DcMotorSimple.Direction.REVERSE);
 
         DcMotor[] motors = {frontLeft, backLeft, frontRight, backRight};
         for (DcMotor motor : motors) {
@@ -28,25 +26,35 @@ public class drive extends LinearOpMode {
 
         waitForStart();
 
-        try {
-            while (opModeIsActive()) {
-                double drive = -gamepad1.left_stick_y;
-                double turn = gamepad1.right_stick_x;
-
-                double leftPower = drive + turn;
-                double rightPower = drive - turn;
-                double scale = Math.max(1.0,
-                        Math.max(Math.abs(leftPower), Math.abs(rightPower)));
-
-                frontLeft.setPower(leftPower / scale);
-                backLeft.setPower(leftPower / scale);
-                frontRight.setPower(rightPower / scale);
-                backRight.setPower(rightPower / scale);
+        while (opModeIsActive()) {
+            double forward = -gamepad1.left_stick_y;
+            double strafe = gamepad1.left_stick_x;
+            double turn = gamepad1.right_stick_x;
+            if (Math.abs(turn) < 0.05) {
+                turn = 0;
             }
-        } finally {
-            for (DcMotor motor : motors) {
-                motor.setPower(0);
-            }
+
+            double scale = Math.max(1.0, Math.abs(forward) + Math.abs(strafe) + Math.abs(turn));
+            double fl = (forward + strafe + turn) / scale;
+            double bl = (forward - strafe + turn) / scale;
+            double fr = (forward - strafe - turn) / scale;
+            double br = (forward + strafe - turn) / scale;
+            frontLeft.setPower(fl);
+            backLeft.setPower(bl);
+            frontRight.setPower(fr);
+            backRight.setPower(br);
+
+            telemetry.addData("Left stick X / Y", "%.2f / %.2f",
+                    gamepad1.left_stick_x, gamepad1.left_stick_y);
+            telemetry.addData("Right stick X / Y", "%.2f / %.2f",
+                    gamepad1.right_stick_x, gamepad1.right_stick_y);
+            telemetry.addData("Turn command", "%.2f", turn);
+            telemetry.addData("FL / BL / FR / BR", "%.2f / %.2f / %.2f / %.2f", fl, bl, fr, br);
+            telemetry.update();
+        }
+
+        for (DcMotor motor : motors) {
+            motor.setPower(0);
         }
     }
 }
