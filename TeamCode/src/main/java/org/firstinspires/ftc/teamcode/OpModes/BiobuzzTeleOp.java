@@ -15,7 +15,7 @@ import org.firstinspires.ftc.teamcode.OpModes.mechanisms.Flywheel;
 import org.firstinspires.ftc.teamcode.OpModes.mechanisms.PedroPoseStorage;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
-/** Shared controls and aiming for BIOBUZZ Blue and BIOBUZZ Red. */
+/** Shared controls and aiming for the four BIOBUZZ TeleOps. */
 public abstract class BiobuzzTeleOp extends LinearOpMode {
     // Pedro coordinates in inches. +X points from red to blue. +Y points away from the audience.
     private static final double RED_HIVE_X = 59.25;
@@ -23,37 +23,58 @@ public abstract class BiobuzzTeleOp extends LinearOpMode {
     private static final double AUDIENCE_OPENING_Y = 56.9;
     private static final double FAR_OPENING_Y = 87.1;
 
-    // Square resets to the alliance's marked position. Circle resets to field center facing red.
-    private static final Pose BLUE_START = new Pose(132, 36, Math.PI);
-    private static final Pose RED_START = new Pose(12, 36, 0);
-    private static final Pose CENTER_POSE = new Pose(72, 72, Math.PI);
-    private static final Pose STANDALONE_START = new Pose(55, 9, Math.toRadians(90));
+    protected enum Start {
+        RED_AUDIENCE(false, true, 55, 9, 90),
+        BLUE_AUDIENCE(true, true, 79.5, 9, 90),
+        RED_FAR(false, false, 62, 132.5, -90),
+        BLUE_FAR(true, false, 86.5, 132.5, 270);
+
+        final boolean blue;
+        final boolean audience;
+        final Pose pose;
+
+        Start(boolean blue, boolean audience, double x, double y, double headingDegrees) {
+            this.blue = blue;
+            this.audience = audience;
+            this.pose = new Pose(x, y, Math.toRadians(headingDegrees));
+        }
+    }
 
     // Starting positions. Verify direction and linkage clearance on the robot.
-    private static final double SWEEPER_UP = 0.15;
-    private static final double SWEEPER_DOWN = 0.55;
+    private static final double SWEEPER_UP = 0.0;
+    private static final double SWEEPER_DOWN = 0.40;
     private static final double TRAPDOOR_OPEN = 0.40;
     private static final double TRAPDOOR_CLOSED = 0.15;
     private static final double INTAKE_POWER = 1.0;
-    private static final double SHOOTER_RPM = 3700;
+    private static final int SHOOTER_RPM = 3500;
+    private static final double RUMBLE_DISTANCE_IN = 17;
+    private static final double RUMBLE_TOLERANCE_IN = 2;
+    private static final double RUMBLE_RESET_TOLERANCE_IN = 3;
     private static final double FEED_DELAY_SECONDS = 0.5;
 
     private static final double ROTATION_KP = 0.004;
     private static final double MAX_AUTO_ROTATION = 0.45;
     private static final double MIN_AUTO_ROTATION = 0.20;
     private static final double AIM_DEADBAND_DEG = 1.7;
+    private static final double AIM_TRIM_STICK_DEADBAND = 0.15;
+    private static final double AIM_TRIM_DEG_PER_SECOND = 6.0;
+    private static final double MAX_AIM_TRIM_DEG = 12.0;
+    private static final int RPM_TRIM_STEP = 50;
+    private static final int MAX_SHOOTER_RPM = 6000;
 
-    protected abstract boolean isBlueAlliance();
+    protected abstract Start startingSide();
 
     @Override
     public final void runOpMode() {
-        boolean blue = isBlueAlliance();
+        Start start = startingSide();
+        boolean blue = start.blue;
         PinpointLocalizer localizer = new PinpointLocalizer(hardwareMap, Constants.localizerConfig);
         GoBildaPinpointDriver pinpoint = hardwareMap.get(
                 GoBildaPinpointDriver.class, Constants.localizerConfig.name.get());
         Pose autoEnd = PedroPoseStorage.endPose;
         boolean hasAutoPose = autoEnd != null && PedroPoseStorage.blueAlliance == blue;
-        localizer.setPose(hasAutoPose ? autoEnd : STANDALONE_START);
+        Pose initialFieldPose = hasAutoPose ? autoEnd : start.pose;
+        localizer.setPose(initialFieldPose);
 
         DcMotor fl = hardwareMap.dcMotor.get("fl");
         DcMotor fr = hardwareMap.dcMotor.get("fr");
@@ -82,14 +103,17 @@ public abstract class BiobuzzTeleOp extends LinearOpMode {
         sweeper.setPosition(SWEEPER_UP);
 
         // Optional color sensor positioned where only the fourth ball covers it.
-        // Uncomment the sensor setup, timer, loop block, and stopRumble at the end to enable.
+        // Uncomment the sensor setup, timer, and loop block to enable.
         // com.qualcomm.robotcore.hardware.NormalizedColorSensor fourthBallSensor =
         //         hardwareMap.get(com.qualcomm.robotcore.hardware.NormalizedColorSensor.class,
         //                 "fourthBallColor");
         // final float fourthBallAlphaThreshold = 0.08f; // Tune for your sensor and lighting.
 
         telemetry.addData("Alliance", blue ? "Blue" : "Red");
-        telemetry.addData("Field pose", hasAutoPose ? "Auto handoff" : "Standalone start (55, 9, 90 deg)");
+        telemetry.addData("Start side", start.audience ? "Audience" : "Far");
+        telemetry.addData("Field pose", hasAutoPose ? "Auto handoff" : "Standalone start");
+        telemetry.addData("Starting pose", "%.1f, %.1f in / %.1f deg",
+                initialFieldPose.x(), initialFieldPose.y(), Math.toDegrees(initialFieldPose.heading()));
         if (hasAutoPose) {
             telemetry.addData("Saved auto pose", "%.1f, %.1f in / %.1f deg",
                     autoEnd.x(), autoEnd.y(), Math.toDegrees(autoEnd.heading()));
@@ -101,6 +125,8 @@ public abstract class BiobuzzTeleOp extends LinearOpMode {
         telemetry.addLine(blue
                 ? "Either gamepad: D-pad left = audience, right = far side"
                 : "Either gamepad: D-pad left = far side, right = audience");
+        telemetry.addLine("Gamepad 2: right stick trims aim, D-pad up/down trims RPM.");
+        telemetry.addLine("Gamepad 1: hold left trigger to spit.");
         telemetry.update();
         waitForStart();
         if (isStopRequested()) {
@@ -116,7 +142,11 @@ public abstract class BiobuzzTeleOp extends LinearOpMode {
         previous2.copy(gamepad2);
         boolean autoAim = false;
         boolean sweeperDown = false;
-        boolean audienceCell = true;
+        boolean audienceCell = start.audience;
+        boolean distanceRumbleSent = false;
+        double audienceAimTrim = 0;
+        double farAimTrim = 0;
+        int rpmTrim = 0;
         boolean wasFeeding = false;
         ElapsedTime feedTimer = new ElapsedTime();
         double targetX = blue ? BLUE_HIVE_X : RED_HIVE_X;
@@ -125,13 +155,8 @@ public abstract class BiobuzzTeleOp extends LinearOpMode {
         //         new com.qualcomm.robotcore.util.ElapsedTime();
         // boolean fourthBallRumbling = false;
 
+        ElapsedTime trimTimer = new ElapsedTime();
         while (opModeIsActive()) {
-            if (gamepad1.square && !previous1.square) {
-                localizer.setPose(blue ? BLUE_START : RED_START);
-            } else if (gamepad1.circle && !previous1.circle) {
-                localizer.setPose(CENTER_POSE);
-            }
-
             if (gamepad1.right_trigger > 0.5 && previous1.right_trigger <= 0.5) {
                 autoAim = !autoAim;
             }
@@ -149,6 +174,27 @@ public abstract class BiobuzzTeleOp extends LinearOpMode {
                 audienceCell = blue;
             } else if (gamepad2.dpad_right && !previous2.dpad_right) {
                 audienceCell = !blue;
+            }
+
+            if (gamepad2.dpad_up && !previous2.dpad_up) {
+                rpmTrim = Math.min(MAX_SHOOTER_RPM - SHOOTER_RPM, rpmTrim + RPM_TRIM_STEP);
+            } else if (gamepad2.dpad_down && !previous2.dpad_down) {
+                rpmTrim = Math.max(-SHOOTER_RPM, rpmTrim - RPM_TRIM_STEP);
+            }
+
+            double trimDt = Math.min(trimTimer.seconds(), 0.05);
+            trimTimer.reset();
+            double aimTrim = audienceCell ? audienceAimTrim : farAimTrim;
+            double trimStick = gamepad2.right_stick_x;
+            if (Math.abs(trimStick) > AIM_TRIM_STICK_DEADBAND) {
+                // Left is a positive (counterclockwise) correction in Pedro coordinates.
+                aimTrim = clip(aimTrim - trimStick * AIM_TRIM_DEG_PER_SECOND * trimDt,
+                        -MAX_AIM_TRIM_DEG, MAX_AIM_TRIM_DEG);
+                if (audienceCell) {
+                    audienceAimTrim = aimTrim;
+                } else {
+                    farAimTrim = aimTrim;
+                }
             }
             previous1.copy(gamepad1);
             previous2.copy(gamepad2);
@@ -172,12 +218,23 @@ public abstract class BiobuzzTeleOp extends LinearOpMode {
             double dx = targetX - x;
             double dy = targetY - y;
             double distance = Math.hypot(dx, dy);
+            if (poseReady) {
+                double distanceError = Math.abs(distance - RUMBLE_DISTANCE_IN);
+                if (distanceError <= RUMBLE_TOLERANCE_IN && !distanceRumbleSent) {
+                    gamepad1.rumble(250);
+                    distanceRumbleSent = true;
+                } else if (distanceError >= RUMBLE_RESET_TOLERANCE_IN) {
+                    distanceRumbleSent = false;
+                }
+            }
             if (autoAim && poseReady && distance > 1.0) {
-                double error = AngleUnit.normalizeDegrees(Math.toDegrees(Math.atan2(dy, dx)) - heading);
+                double targetHeading = Math.toDegrees(Math.atan2(dy, dx)) + aimTrim;
+                double error = AngleUnit.normalizeDegrees(targetHeading - heading);
                 turn = clip(autoTurn(error) + 0.3 * turn, -MAX_AUTO_ROTATION, MAX_AUTO_ROTATION);
                 telemetry.addData("Heading error", "%.1f deg", error);
             }
-            flywheel.setTargetRPM(SHOOTER_RPM);
+            int requestedRpm = SHOOTER_RPM + rpmTrim;
+            flywheel.setTargetRPM(requestedRpm);
             flywheel.update();
 
             double scale = Math.max(1.0, Math.abs(forward) + Math.abs(strafe) + Math.abs(turn));
@@ -186,7 +243,8 @@ public abstract class BiobuzzTeleOp extends LinearOpMode {
             fr.setPower((forward - strafe - turn) / scale);
             br.setPower((forward + strafe - turn) / scale);
 
-            boolean feed = gamepad1.left_bumper;
+            boolean spit = gamepad1.left_trigger > 0.5;
+            boolean feed = gamepad1.left_bumper && !spit;
             if (feed && !wasFeeding) {
                 feedTimer.reset();
             }
@@ -195,7 +253,12 @@ public abstract class BiobuzzTeleOp extends LinearOpMode {
 
             // While the left bumper is held, let the trapdoor clear before moving the intake.
             boolean runIntake = feed ? feedTimer.seconds() >= FEED_DELAY_SECONDS : gamepad1.right_bumper;
-            double intakePower = runIntake ? INTAKE_POWER : 0;
+            double intakePower = 0;
+            if (spit) {
+                intakePower = -INTAKE_POWER;
+            } else if (runIntake) {
+                intakePower = INTAKE_POWER;
+            }
             intakeLeft.setPower(intakePower);
             intakeRight.setPower(intakePower);
 
@@ -217,12 +280,14 @@ public abstract class BiobuzzTeleOp extends LinearOpMode {
             telemetry.addData("Field pose", poseReady ? "Ready" : "Check Pinpoint");
             telemetry.addData("Pose", "%.1f, %.1f in / %.1f deg", x, y, heading);
             telemetry.addData("Auto-aim", autoAim ? "On" : "Off");
+            telemetry.addData("Aim trim (+left / -right)", "%+.1f deg", aimTrim);
             if (poseReady) {
                 telemetry.addData("Target distance (in)", distance);
             } else {
                 telemetry.addData("Target distance (in)", "Waiting for Pinpoint");
             }
-            telemetry.addData("Requested RPM", SHOOTER_RPM);
+            telemetry.addData("RPM trim", "%+d", rpmTrim);
+            telemetry.addData("Requested RPM", requestedRpm);
             telemetry.addData("Measured RPM", flywheel.getRPM());
             telemetry.addData("Flower sweeper", sweeperDown ? "Down" : "Up");
             telemetry.update();
@@ -236,7 +301,7 @@ public abstract class BiobuzzTeleOp extends LinearOpMode {
         flywheel.stop();
         trapdoor.setPosition(TRAPDOOR_CLOSED);
         sweeper.setPosition(SWEEPER_UP);
-        // gamepad1.stopRumble();
+        gamepad1.stopRumble();
     }
 
     private static double autoTurn(double error) {

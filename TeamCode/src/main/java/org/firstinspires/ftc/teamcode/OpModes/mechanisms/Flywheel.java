@@ -15,8 +15,7 @@ public class Flywheel {
     private double kP = 0.00045;
     private double kI = 0.00005;
     private double kD = 0.0001;
-    private double kF = 1.0 / MAX_RPM;
-
+    private double kF = 0.00023;
     // ===== Integral clamp =====
     private double maxI = 0.15;
 

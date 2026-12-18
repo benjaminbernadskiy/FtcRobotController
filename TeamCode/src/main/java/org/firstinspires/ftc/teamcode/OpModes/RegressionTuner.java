@@ -45,8 +45,10 @@ public class RegressionTuner extends LinearOpMode {
         DcMotor backLeft = hardwareMap.dcMotor.get("bl");
         DcMotor frontRight = hardwareMap.dcMotor.get("fr");
         DcMotor backRight = hardwareMap.dcMotor.get("br");
-        frontLeft.setDirection(DcMotorSimple.Direction.REVERSE);
+        frontLeft.setDirection(DcMotorSimple.Direction.FORWARD);
         backLeft.setDirection(DcMotorSimple.Direction.REVERSE);
+        frontRight.setDirection(DcMotorSimple.Direction.REVERSE);
+        backRight.setDirection(DcMotorSimple.Direction.FORWARD);
         DcMotor[] driveMotors = {frontLeft, backLeft, frontRight, backRight};
         for (DcMotor motor : driveMotors) {
             motor.setPower(0);
@@ -82,8 +84,11 @@ public class RegressionTuner extends LinearOpMode {
             double y = robot.y();
 
             double forward = -gamepad1.left_stick_y;
-            double strafe = gamepad1.left_stick_x * 1.1;
+            double strafe = gamepad1.left_stick_x;
             double turn = gamepad1.right_stick_x;
+            if (Math.abs(turn) < 0.05) {
+                turn = 0;
+            }
             double scale = Math.max(1.0, Math.abs(forward) + Math.abs(strafe) + Math.abs(turn));
             frontLeft.setPower((forward + strafe + turn) / scale);
             backLeft.setPower((forward - strafe + turn) / scale);
